@@ -130,6 +130,14 @@ class PieceLockingTests(unittest.TestCase):
             second.create_next_piece().shape_index,
         )
 
+    def test_finished_game_records_holes_from_locked_board(self):
+        game = AgentGame(StubNetwork([]), 1, None)
+        game.locked_positions = {(0, 10): (255, 0, 0)}
+
+        game.finish_game()
+
+        self.assertEqual(game.game_results[0][4], 9)
+
     def test_seed_reproduces_piece_sequences(self):
         first = generate_piece_sequences(2, 10, random.Random(123))
         repeated = generate_piece_sequences(2, 10, random.Random(123))

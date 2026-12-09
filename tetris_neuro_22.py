@@ -10,6 +10,7 @@ import pygame
 from pygame._sdl2.video import Renderer, Texture, Window
 import random
 from evolution_algo import EvolutionAlgorithm
+from neural_network import count_holes
 import time
 
 
@@ -27,7 +28,7 @@ play_height = 400
 block_size = 20
 NUMBER_OF_AGENTS_IN_GENERATION = 100
 NUMBER_OF_GENERATIONS = 100
-GAMES_PER_AGENT = 1
+GAMES_PER_AGENT = 5
 PIECES_PER_GAME = 1000
 VALIDATION_AGENT_COUNT = 10
 AGENTS_PER_BATCH = 100
@@ -250,7 +251,7 @@ def clear_rows(grid, locked):
         if (0, 0, 0) not in row:
             inc += 1
             level += 1
-            score += 4000
+            score += 10000
             # add positions to remove from locked
             ind = i
             for j in range(len(row)):
@@ -493,6 +494,7 @@ class AgentGame:
             self.score_of_fallen_pieces,
             self.level,
             self.score,
+            count_holes(create_grid(self.locked_positions)),
         ))
         self.games_played += 1
         self.round_over = True
@@ -598,6 +600,10 @@ class AgentGame:
                         / self.games_per_agent
                         for index in range(4)
                     ]
+                    averages.append(
+                        sum(result[4] for result in self.game_results)
+                        / self.games_per_agent
+                    )
                     if self.record_score:
                         self.net.save_score(*averages)
                     self.finished = True

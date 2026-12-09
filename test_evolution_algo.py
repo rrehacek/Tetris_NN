@@ -4,11 +4,26 @@ from unittest.mock import patch
 import numpy as np
 
 from evolution_algo import EvolutionAlgorithm
-from neural_network import Layer, NeuralNetwork
+from neural_network import Layer, NeuralNetwork, count_holes
 from tetris_neuro_22 import AgentGame, OUTPUT_ACTIONS, select_action
 
 
 class NeuralNetworkTests(unittest.TestCase):
+    def test_holes_are_empty_cells_below_occupied_cells(self):
+        grid = [[(0, 0, 0) for _ in range(3)] for _ in range(4)]
+        grid[1][0] = (255, 0, 0)
+        grid[3][1] = (0, 255, 0)
+
+        self.assertEqual(count_holes(grid), 2)
+
+    def test_holes_reduce_fitness_when_saving_score(self):
+        net = NeuralNetwork()
+
+        net.save_score(10, 5, 2, 500, number_of_holes=2)
+
+        self.assertEqual(net.score, 300)
+        self.assertEqual(net.number_of_holes, 2)
+
     def test_per_game_logs_are_opt_in(self):
         with patch('builtins.print') as print_mock:
             game = AgentGame(object(), 20, None)
@@ -85,7 +100,7 @@ class EvolutionAlgorithmTests(unittest.TestCase):
         self.evolution.save_last_generation()
         self.evolution.choose_the_best_agent()
 
-    def test_crossover_uses_one_parent_pair_from_the_full_pool_per_child(self):
+    def test_crossover_randomly_mixes_genes_from_one_parent_pair_per_child(self):
         sampled_pools = []
 
         def choose_last_two(parents, count):
@@ -94,6 +109,7 @@ class EvolutionAlgorithmTests(unittest.TestCase):
             return parents[-2:]
 
         with patch('evolution_algo.random.sample', side_effect=choose_last_two):
+            np.random.seed(123)
             self.evolution.crossover()
 
         self.assertEqual(len(sampled_pools), 10)
@@ -103,6 +119,14 @@ class EvolutionAlgorithmTests(unittest.TestCase):
             for layer in child.layers:
                 self.assertLessEqual(set(np.unique(layer.weights)), {10, 11})
                 self.assertLessEqual(set(np.unique(layer.biases)), {10, 11})
+                self.assertEqual(np.unique(layer.weights).size, 2)
+        for layer_index in range(3):
+            child_biases = [
+                bias
+                for child in self.evolution.list_of_neural_nets[10:]
+                for bias in child.layers[layer_index].biases
+            ]
+            self.assertEqual(np.unique(child_biases).size, 2)
 
     def test_mutation_preserves_elites_and_perturbs_other_weights_independently(self):
         before = [

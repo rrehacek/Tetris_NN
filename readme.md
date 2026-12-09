@@ -17,3 +17,7 @@ selection. A seed makes both sequence sets reproducible:
 python .\tetris_neuro_22.py --display-mode headless --seed 42
 python .\tetris_neuro_22.py --display-mode one --seed 42
 python .\tetris_neuro_22.py --display-mode all --seed 42
+
+# TODO:
+- implement results presentation in the end
+- bumpiness

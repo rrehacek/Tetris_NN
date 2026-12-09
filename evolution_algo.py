@@ -12,8 +12,8 @@ import numpy as np
 import random
 
 ELITE_COUNT = 2
-MUTATION_RATE = 0.1
-MUTATION_SCALE = 0.2
+MUTATION_RATE = 0.2
+MUTATION_SCALE = 0.5
 
 
 class EvolutionAlgorithm():
@@ -86,17 +86,18 @@ class EvolutionAlgorithm():
             net.layers.append(layer3)
             
             for i, layer in enumerate(net.layers):
-                random_place_in_genom = random.randint(1, len(layer.weights)-1)
-
-                layer.weights = np.concatenate((
-                    parent_0.layers[i].weights[:random_place_in_genom],
-                    parent_1.layers[i].weights[random_place_in_genom:],
-                ))
-                bias_split = random.randint(1, len(layer.biases) - 1)
-                layer.biases = np.concatenate((
-                    parent_0.layers[i].biases[:bias_split],
-                    parent_1.layers[i].biases[bias_split:],
-                ))
+                weight_mask = np.random.random(layer.weights.shape) < 0.5
+                layer.weights = np.where(
+                    weight_mask,
+                    parent_0.layers[i].weights,
+                    parent_1.layers[i].weights,
+                )
+                bias_mask = np.random.random(layer.biases.shape) < 0.5
+                layer.biases = np.where(
+                    bias_mask,
+                    parent_0.layers[i].biases,
+                    parent_1.layers[i].biases,
+                )
 
             self.new_generation.append(net)
             

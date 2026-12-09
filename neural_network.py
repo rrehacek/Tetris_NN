@@ -11,6 +11,19 @@ import numpy as np
 INPUT_COUNT = 230
 OUTPUT_COUNT = 5
 SHAPE_COUNT = 7
+HOLE_PENALTY = 100
+
+
+def count_holes(grid):
+    holes = 0
+    for column in zip(*grid):
+        occupied_above = False
+        for cell in column:
+            if cell != (0, 0, 0):
+                occupied_above = True
+            elif occupied_above:
+                holes += 1
+    return holes
 
 
 class Layer():
@@ -94,11 +107,12 @@ class NeuralNetwork():
         return tuple(self.layers[-1].output)
 
         
-    def save_score(self, time, piece, level, score):
+    def save_score(self, time, piece, level, score, number_of_holes=0):
         self.time_score += time
         self.piece_score += piece
         self.level_score += level      
-        self.score += score
+        self.score += score - HOLE_PENALTY * number_of_holes
+        self.number_of_holes += number_of_holes
         
 
     def get_score(self):
@@ -110,6 +124,7 @@ class NeuralNetwork():
         self.piece_score = 0
         self.level_score = 0
         self.score = 0
+        self.number_of_holes = 0
         
             
                     
