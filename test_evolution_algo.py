@@ -1,0 +1,118 @@
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from evolution_algo import EvolutionAlgorithm
+from neural_network import Layer, NeuralNetwork
+
+
+class NeuralNetworkTests(unittest.TestCase):
+    def test_layer_forward_adds_per_neuron_bias(self):
+        layer = Layer(2, 2)
+        layer.weights = np.array([[1.0, 2.0], [3.0, 4.0]])
+        layer.biases = np.array([0.5, -0.5])
+
+        layer.forward(np.array([2.0, 1.0]))
+
+        np.testing.assert_array_equal(layer.output, [5.5, 7.5])
+
+    def test_board_and_column_height_inputs_are_normalized(self):
+        class Piece:
+            shape = [object(), object()]
+            shape_index = 2
+            rotation = 1
+            x = 5
+            y = 10
+
+        grid = [[(0, 0, 0) for _ in range(10)] for _ in range(20)]
+        grid[2][0] = (255, 0, 0)
+        grid[10][0] = (255, 0, 0)
+        grid[4][1] = (0, 255, 0)
+
+        net = NeuralNetwork()
+        net.read_inputs(grid, Piece(), Piece())
+
+        self.assertEqual(len(net.inputs), 230)
+        self.assertEqual(net.inputs[0], 0)
+        self.assertEqual(net.inputs[10], 0)
+        self.assertEqual(net.inputs[20], 1)
+        self.assertEqual(net.inputs[200:210], [0.9, 0.8] + [0.0] * 8)
+        self.assertTrue(all(0 <= value <= 1 for value in net.inputs))
+
+
+class EvolutionAlgorithmTests(unittest.TestCase):
+    def setUp(self):
+        self.evolution = EvolutionAlgorithm()
+        self.evolution.number_of_agents = 20
+        self.evolution.populate_list_of_neural_nets()
+
+        for score, agent in enumerate(self.evolution.list_of_neural_nets):
+            agent.score = score
+            for layer in agent.layers:
+                layer.weights.fill(score)
+                layer.biases.fill(score)
+
+        self.evolution.save_last_generation()
+        self.evolution.choose_the_best_agent()
+
+    def test_crossover_uses_one_parent_pair_from_the_full_pool_per_child(self):
+        sampled_pools = []
+
+        def choose_last_two(parents, count):
+            sampled_pools.append(parents)
+            self.assertEqual(count, 2)
+            return parents[-2:]
+
+        with patch('evolution_algo.random.sample', side_effect=choose_last_two):
+            self.evolution.crossover()
+
+        self.assertEqual(len(sampled_pools), 10)
+        self.assertTrue(all(len(pool) == 10 for pool in sampled_pools))
+
+        for child in self.evolution.list_of_neural_nets[10:]:
+            for layer in child.layers:
+                self.assertLessEqual(set(np.unique(layer.weights)), {10, 11})
+                self.assertLessEqual(set(np.unique(layer.biases)), {10, 11})
+
+    def test_mutation_preserves_elites_and_perturbs_other_weights_independently(self):
+        before = [
+            [
+                (layer.weights.copy(), layer.biases.copy())
+                for layer in agent.layers
+            ]
+            for agent in self.evolution.new_generation
+        ]
+        np.random.seed(123)
+
+        self.evolution.mutate()
+
+        for agent_index in range(2):
+            for layer_index, layer in enumerate(self.evolution.new_generation[agent_index].layers):
+                np.testing.assert_array_equal(
+                    layer.weights, before[agent_index][layer_index][0]
+                )
+                np.testing.assert_array_equal(
+                    layer.biases, before[agent_index][layer_index][1]
+                )
+
+        for agent_index in range(2, len(self.evolution.new_generation)):
+            self.assertTrue(any(
+                not np.array_equal(
+                    layer.weights, before[agent_index][layer_index][0]
+                )
+                for layer_index, layer in enumerate(self.evolution.new_generation[agent_index].layers)
+            ))
+            self.assertTrue(any(
+                not np.array_equal(
+                    layer.biases, before[agent_index][layer_index][1]
+                )
+                for layer_index, layer in enumerate(self.evolution.new_generation[agent_index].layers)
+            ))
+
+        mutated_row = self.evolution.new_generation[2].layers[0].weights[0]
+        self.assertGreater(np.unique(mutated_row).size, 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

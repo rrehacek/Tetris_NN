@@ -8,13 +8,18 @@ Created on Sun May 31 16:19:42 2020
 
 import numpy as np
 
+INPUT_COUNT = 230
+SHAPE_COUNT = 7
+
+
 class Layer():
     def __init__(self, n_inputs, n_neurons):
         self.weights = np.random.randn(n_inputs, n_neurons)
+        self.biases = np.zeros(n_neurons)
     
     
     def forward(self, inputs):
-        self.output = np.dot(inputs, self.weights)
+        self.output = np.dot(inputs, self.weights) + self.biases
     
     
     def activation_ReLU(self, inputs):
@@ -27,6 +32,8 @@ class Layer():
 
 
 class NeuralNetwork():
+    INPUT_COUNT = INPUT_COUNT
+
     def __init__(self):
         self.layers = []
         self.time_score = 0
@@ -35,13 +42,13 @@ class NeuralNetwork():
         self.score = 0
         self.number_of_holes = 0
 
-    def read_inputs(self, grid):
+    def read_inputs(self, grid, current_piece, next_piece):
         self.inputs = []
         # Create a vector out of grid and use it as an input
         for row in grid:
             for cell in row:
                 # print("1" if cell != (0,0,0) else "0")
-                self.inputs.append(1 if cell != (0,0,0) else -1)
+                self.inputs.append(1 if cell != (0,0,0) else 0)
 
 
         self.collumns_heights = [0 for _ in range(10)]
@@ -64,8 +71,23 @@ class NeuralNetwork():
                     
         
         
-        self.inputs += self.collumns_heights
-        
+        self.inputs.extend(height / 20 for height in self.collumns_heights)
+
+        for piece in (current_piece, next_piece):
+            self.inputs.extend(
+                1 if shape_index == piece.shape_index else 0
+                for shape_index in range(SHAPE_COUNT)
+            )
+
+        current_rotation = current_piece.rotation % len(current_piece.shape)
+        self.inputs.extend(
+            1 if rotation == current_rotation else 0
+            for rotation in range(4)
+        )
+        self.inputs.extend((
+            max(0, min(1, current_piece.x / 10)),
+            max(0, min(1, current_piece.y / 20)),
+        ))
         
     def get_outputs(self):
         self.out_left = self.layers[-1].output[0]

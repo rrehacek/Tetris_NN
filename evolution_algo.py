@@ -6,13 +6,17 @@ Created on Fri May 22 20:33:53 2020
 @author: radekrehacek
 """
 
-from neural_network import Layer, NeuralNetwork
+from neural_network import INPUT_COUNT, Layer, NeuralNetwork
 import copy
 import numpy as np
 import random
 import matplotlib
 import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation
+
+ELITE_COUNT = 2
+MUTATION_RATE = 0.1
+MUTATION_SCALE = 0.2
 
 
 class EvolutionAlgorithm():
@@ -37,7 +41,7 @@ class EvolutionAlgorithm():
             
             net = NeuralNetwork()
             
-            layer1 = Layer(210, 100)
+            layer1 = Layer(INPUT_COUNT, 100)
             layer2 = Layer(100, 10)
             layer3 = Layer(10, 4)
 
@@ -68,12 +72,15 @@ class EvolutionAlgorithm():
     
     
     def crossover(self):
-        #Introduce crossover
+        parents = list(self.new_generation)
+        if self.number_of_agents > len(parents) and len(parents) < 2:
+            raise ValueError("Crossover requires at least two selected parents.")
+
         while len(self.new_generation) < self.number_of_agents:
-            
+            parent_0, parent_1 = random.sample(parents, 2)
             net = NeuralNetwork()
             
-            layer1 = Layer(210, 100)
+            layer1 = Layer(INPUT_COUNT, 100)
             layer2 = Layer(100, 10)
             layer3 = Layer(10, 4)
 
@@ -81,17 +88,20 @@ class EvolutionAlgorithm():
             net.layers.append(layer2)
             net.layers.append(layer3)
             
-            # Crossover weights from each layer two nets
             for i, layer in enumerate(net.layers):
                 random_place_in_genom = random.randint(1, len(layer.weights)-1)
-                
-                random_parent_0 = random.randint(0, int(len(self.new_generation)/2))
-                random_parent_1 = random.randint(0, int(len(self.new_generation)/2))
-                
-                layer.weights = np.concatenate((self.new_generation[random_parent_0].layers[i].weights[:random_place_in_genom], \
-                                                self.new_generation[random_parent_1].layers[i].weights[random_place_in_genom:]))
-                
-            self.new_generation.append(copy.deepcopy(net))
+
+                layer.weights = np.concatenate((
+                    parent_0.layers[i].weights[:random_place_in_genom],
+                    parent_1.layers[i].weights[random_place_in_genom:],
+                ))
+                bias_split = random.randint(1, len(layer.biases) - 1)
+                layer.biases = np.concatenate((
+                    parent_0.layers[i].biases[:bias_split],
+                    parent_1.layers[i].biases[bias_split:],
+                ))
+
+            self.new_generation.append(net)
             
             
         print(f"\nNumber of agents for next generation: {len(self.list_of_neural_nets)}")
@@ -101,13 +111,19 @@ class EvolutionAlgorithm():
     
     
     def mutate(self):
-        #Introduce mutation
-        for i, agent in enumerate(self.new_generation):
-            
-            #Skip first two agents because they are the copy from previous generation
-            for i_l, layer in enumerate(agent.layers):
-                if not i < 2 and i % 2 == 0:
-                    agent.layers[i_l].weights += 0.2 * np.random.randn(len(agent.layers[i_l].weights), 1)
+        for agent_index, agent in enumerate(self.new_generation):
+            if agent_index < ELITE_COUNT:
+                continue
+
+            for layer in agent.layers:
+                mutation_mask = np.random.random(layer.weights.shape) < MUTATION_RATE
+                mutation_noise = np.random.randn(*layer.weights.shape)
+                layer.weights += (
+                    MUTATION_SCALE * mutation_mask * mutation_noise
+                )
+                bias_mask = np.random.random(layer.biases.shape) < MUTATION_RATE
+                bias_noise = np.random.randn(*layer.biases.shape)
+                layer.biases += MUTATION_SCALE * bias_mask * bias_noise
 
         
     def final_results(self):
