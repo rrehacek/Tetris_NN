@@ -1,3 +1,4 @@
+import random
 import unittest
 from unittest.mock import patch
 
@@ -9,7 +10,9 @@ from tetris_neuro_22 import (
     Z,
     convert_shape_format,
     create_grid,
+    generate_piece_sequences,
     valid_space,
+    validate_agents,
 )
 
 
@@ -104,6 +107,45 @@ class PieceLockingTests(unittest.TestCase):
         self.assertIs(net.observed_pieces[1], game.current_piece)
         for x, y in landed_positions:
             self.assertNotEqual(net.observed_grids[1][y][x], (0, 0, 0))
+
+    def test_agents_receive_the_same_piece_sequence(self):
+        sequences = generate_piece_sequences(2, 10, random.Random(123))
+        first = AgentGame(
+            StubNetwork([]), 1, None, piece_sequences=sequences
+        )
+        second = AgentGame(
+            StubNetwork([]), 2, None, piece_sequences=sequences
+        )
+
+        self.assertEqual(
+            first.current_piece.shape_index,
+            second.current_piece.shape_index,
+        )
+        self.assertEqual(
+            first.next_piece.shape_index,
+            second.next_piece.shape_index,
+        )
+        self.assertEqual(
+            first.create_next_piece().shape_index,
+            second.create_next_piece().shape_index,
+        )
+
+    def test_seed_reproduces_piece_sequences(self):
+        first = generate_piece_sequences(2, 10, random.Random(123))
+        repeated = generate_piece_sequences(2, 10, random.Random(123))
+        different = generate_piece_sequences(2, 10, random.Random(124))
+
+        self.assertEqual(first, repeated)
+        self.assertNotEqual(first, different)
+
+    def test_validation_uses_held_out_games_without_changing_fitness(self):
+        net = StubNetwork([1])
+        net.score = 900
+
+        result = validate_agents([net], ((3,),), fall_speed=1)
+
+        self.assertEqual(result, [(net, 100)])
+        self.assertEqual(net.score, 900)
 
 
 if __name__ == '__main__':

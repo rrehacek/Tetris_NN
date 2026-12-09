@@ -27,7 +27,9 @@ play_height = 400
 block_size = 20
 NUMBER_OF_AGENTS_IN_GENERATION = 100
 NUMBER_OF_GENERATIONS = 100
-GAMES_PER_AGENT = 5
+GAMES_PER_AGENT = 1
+PIECES_PER_GAME = 1000
+VALIDATION_AGENT_COUNT = 10
 AGENTS_PER_BATCH = 100
 SIMULATION_STEP_MS = 1000 / 60
 
@@ -211,6 +213,17 @@ def get_shape():
     return Piece(5, 0, random.choice(shapes))
  
  
+def generate_piece_sequences(game_count, pieces_per_game, rng=None):
+    if game_count < 1 or pieces_per_game < 1:
+        raise ValueError("Game and piece counts must both be positive.")
+
+    rng = rng if rng is not None else random.Random()
+    return tuple(
+        tuple(rng.randrange(len(shapes)) for _ in range(pieces_per_game))
+        for _ in range(game_count)
+    )
+
+
 def draw_text_middle(text, size, color, surface):
     font = pygame.font.SysFont('comicsans', size, bold=True)
     label = font.render(text, 1, color)
@@ -392,11 +405,42 @@ def draw_neural_net(win, grid, net):
 
     
 class AgentGame:
-    def __init__(self, net, agent_number, window, log_game_results=False):
+    def __init__(
+        self,
+        net,
+        agent_number,
+        window,
+        log_game_results=False,
+        piece_sequences=None,
+        record_score=True,
+    ):
+        if piece_sequences is not None:
+            piece_sequences = tuple(
+                tuple(sequence) for sequence in piece_sequences
+            )
+            if not piece_sequences or any(
+                not sequence for sequence in piece_sequences
+            ):
+                raise ValueError(
+                    "Piece sequences must contain at least one piece."
+                )
+            if any(
+                shape_index < 0 or shape_index >= len(shapes)
+                for sequence in piece_sequences
+                for shape_index in sequence
+            ):
+                raise ValueError("Piece sequence contains an invalid shape index.")
+
         self.net = net
         self.agent_number = agent_number
         self.window = window
         self.log_game_results = log_game_results
+        self.piece_sequences = piece_sequences
+        self.games_per_agent = (
+            len(piece_sequences) if piece_sequences is not None
+            else GAMES_PER_AGENT
+        )
+        self.record_score = record_score
         self.surface = pygame.Surface((s_width, s_height)) if window else None
         self.games_played = 0
         self.game_results = []
@@ -410,8 +454,10 @@ class AgentGame:
         self.score = 0
         self.score_of_fallen_pieces = 0
         self.level = 0
-        self.current_piece = get_shape()
-        self.next_piece = get_shape()
+        self.piece_sequence_index = 0
+        self.pieces_placed = 0
+        self.current_piece = self.create_next_piece()
+        self.next_piece = self.create_next_piece()
         self.fall_time = 0
         self.rotations_this_step = 0
         self.change_piece = False
@@ -421,8 +467,21 @@ class AgentGame:
         if self.window:
             self.window.title = (
                 f'Agent {self.agent_number} - Game '
-                f'{self.games_played + 1}/{GAMES_PER_AGENT}'
+                f'{self.games_played + 1}/{self.games_per_agent}'
             )
+
+    def create_next_piece(self):
+        if self.piece_sequences is None:
+            return get_shape()
+
+        sequence = self.piece_sequences[self.games_played]
+        if self.piece_sequence_index < len(sequence):
+            shape_index = sequence[self.piece_sequence_index]
+            self.piece_sequence_index += 1
+        else:
+            # The final placed piece needs a preview, but no piece follows it.
+            shape_index = sequence[0]
+        return Piece(5, 0, shapes[shape_index])
 
     def finish_game(self):
         if self.round_over:
@@ -440,7 +499,7 @@ class AgentGame:
         if self.log_game_results:
             print(
                 f"Agent {self.agent_number}, game "
-                f"{self.games_played}/{GAMES_PER_AGENT}: "
+                f"{self.games_played}/{self.games_per_agent}: "
                 f"score={self.score}, pieces={self.score_of_fallen_pieces}, "
                 f"lines={self.level}"
             )
@@ -494,7 +553,7 @@ class AgentGame:
         self.score_of_fallen_pieces += 1
         self.score += 100
         self.current_piece = self.next_piece
-        self.next_piece = get_shape()
+        self.next_piece = self.create_next_piece()
         self.change_piece = False
 
         self.grid = create_grid(self.locked_positions)
@@ -504,6 +563,13 @@ class AgentGame:
         self.score += cleared_score
         self.level += cleared_lines
         self.grid = create_grid(self.locked_positions)
+        self.pieces_placed += 1
+        if (
+            self.piece_sequences is not None
+            and self.pieces_placed
+            >= len(self.piece_sequences[self.games_played])
+        ):
+            self.finish_game()
 
     def step(self, elapsed_ms, fall_speed):
         if self.finished:
@@ -516,7 +582,7 @@ class AgentGame:
                 draw_text_middle('Game over', 42, (255, 255, 255), self.surface)
                 result = pygame.font.SysFont('comicsans', 22).render(
                     f'Agent {self.agent_number} - game '
-                    f'{self.games_played}/{GAMES_PER_AGENT}: '
+                    f'{self.games_played}/{self.games_per_agent}: '
                     f'{self.score} points',
                     1,
                     (255, 255, 255),
@@ -526,13 +592,14 @@ class AgentGame:
                     (s_width / 2 - result.get_width() / 2, s_height / 2 + 50),
                 )
             if self.game_over_elapsed >= 700:
-                if self.games_played == GAMES_PER_AGENT:
+                if self.games_played == self.games_per_agent:
                     averages = [
                         sum(result[index] for result in self.game_results)
-                        / GAMES_PER_AGENT
+                        / self.games_per_agent
                         for index in range(4)
                     ]
-                    self.net.save_score(*averages)
+                    if self.record_score:
+                        self.net.save_score(*averages)
                     self.finished = True
                 else:
                     self.reset_game()
@@ -559,6 +626,8 @@ class AgentGame:
 
         if self.change_piece:
             self.lock_current_piece()
+            if self.round_over:
+                return
 
         self.net.read_inputs(self.grid, self.current_piece, self.next_piece)
         self.net.layers[0].forward(self.net.inputs)
@@ -595,6 +664,8 @@ class AgentGame:
 
         if self.change_piece:
             self.lock_current_piece()
+            if self.round_over:
+                return
 
         shape_pos = convert_shape_format(self.current_piece)
         for x, y in shape_pos:
@@ -615,8 +686,40 @@ class AgentGame:
             self.finish_game()
 
 
-def run_training(display_mode, log_game_results=False):
+def validate_agents(agents, piece_sequences, fall_speed):
+    games = [
+        AgentGame(
+            agent,
+            agent_number,
+            None,
+            piece_sequences=piece_sequences,
+            record_score=False,
+        )
+        for agent_number, agent in enumerate(agents, start=1)
+    ]
+
+    while any(not game.finished for game in games):
+        for game in games:
+            game.step(SIMULATION_STEP_MS, fall_speed)
+
+    return [
+        (
+            game.net,
+            sum(result[3] for result in game.game_results)
+            / game.games_per_agent,
+        )
+        for game in games
+    ]
+
+
+def run_training(display_mode, log_game_results=False, seed=None):
     global evolution
+
+    training_rng = random.Random(seed)
+    validation_rng = random.Random(None if seed is None else seed + 1)
+    validation_sequences = generate_piece_sequences(
+        GAMES_PER_AGENT, PIECES_PER_GAME, validation_rng
+    )
 
     visible_agent_count = {
         'headless': 0,
@@ -703,6 +806,9 @@ def run_training(display_mode, log_game_results=False):
 
     for generation_index in range(evolution.number_of_generations):
         print(f"\n---------- Current generation: {generation_index + 1} -----------\n")
+        training_sequences = generate_piece_sequences(
+            GAMES_PER_AGENT, PIECES_PER_GAME, training_rng
+        )
 
         for batch_start in range(0, evolution.number_of_agents, AGENTS_PER_BATCH):
             batch_nets = evolution.list_of_neural_nets[
@@ -735,6 +841,7 @@ def run_training(display_mode, log_game_results=False):
                     agent_number,
                     window,
                     log_game_results=log_game_results,
+                    piece_sequences=training_sequences,
                 )
                 if renderer:
                     texture = Texture.from_surface(renderer, game.surface)
@@ -809,6 +916,26 @@ def run_training(display_mode, log_game_results=False):
             f"({GAMES_PER_AGENT} games per agent)"
         )
 
+        best_training_agents = sorted(
+            evolution.list_of_neural_nets,
+            key=lambda agent: agent.score,
+            reverse=True,
+        )[:min(VALIDATION_AGENT_COUNT, len(evolution.list_of_neural_nets))]
+        validation_results = validate_agents(
+            best_training_agents, validation_sequences, evolution.fall_speed
+        )
+        print(
+            f"Validation on {GAMES_PER_AGENT} separate piece sequences "
+            f"(top {len(validation_results)} training agents):"
+        )
+        for rank, (agent, validation_score) in enumerate(
+            validation_results, start=1
+        ):
+            print(
+                f"  Candidate {rank}: training={agent.score:.1f}, "
+                f"validation={validation_score:.1f}"
+            )
+
         evolution.save_last_generation()
         evolution.choose_the_best_agent()
         evolution.crossover()
@@ -834,6 +961,16 @@ if __name__ == '__main__':
         action='store_true',
         help='print each agent game result (disabled by default)',
     )
+    parser.add_argument(
+        '--seed',
+        type=int,
+        default=None,
+        help='seed training and held-out validation piece sequences',
+    )
     arguments = parser.parse_args()
-    run_training(arguments.display_mode, log_game_results=arguments.log_games)
+    run_training(
+        arguments.display_mode,
+        log_game_results=arguments.log_games,
+        seed=arguments.seed,
+    )
 
