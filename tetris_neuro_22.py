@@ -5,14 +5,12 @@ Created on Mon May 18 21:18:10 2020
 @author: Radek
 """
 
+import argparse
 import pygame
 from pygame._sdl2.video import Renderer, Texture, Window
 import random
-from neural_network import Layer, NeuralNetwork
 from evolution_algo import EvolutionAlgorithm
 import time
-import matplotlib.pyplot as plt
-from matplotlib.animation import FuncAnimation
 
 
 """
@@ -21,16 +19,17 @@ shapes: S, Z, I, O, J, L, T
 represented in order by 0 - 6
 """
 
-pygame.font.init()
-
 # GLOBALS VARS
 s_width = 540
 s_height = 660
 play_width = 200
 play_height = 400
 block_size = 20
-GAMES_PER_AGENT = 3
-AGENTS_PER_BATCH = 10
+NUMBER_OF_AGENTS_IN_GENERATION = 100
+NUMBER_OF_GENERATIONS = 100
+GAMES_PER_AGENT = 5
+AGENTS_PER_BATCH = 100
+SIMULATION_STEP_MS = 1000 / 60
 
 top_left_x = (s_width - play_width) // 2
 top_left_y = s_height - play_height
@@ -142,7 +141,7 @@ T = [['.....',
  
 shapes = [S, Z, I, O, J, L, T]
 shape_colors = [(0, 255, 0), (255, 0, 0), (0, 255, 255), (255, 255, 0), (255, 165, 0), (0, 0, 255), (128, 0, 128)]
-OUTPUT_ACTIONS = ("LEFT", "SPACE", "RIGHT", "ROTATE")
+OUTPUT_ACTIONS = ("LEFT", "SPACE", "RIGHT", "ROTATE", "NO-OP")
 # index 0 - 6 represent shape
  
  
@@ -187,14 +186,13 @@ def convert_shape_format(shape):
  
  
 def valid_space(shape, grid):
-    accepted_positions = [[(j, i) for j in range(10) if grid[i][j] == (0,0,0)] for i in range(20)]
-    accepted_positions = [j for sub in accepted_positions for j in sub]
     formatted = convert_shape_format(shape)
  
-    for pos in formatted:
-        if pos not in accepted_positions:
-            if pos[1] > -1:
-                return False
+    for x, y in formatted:
+        if x < 0 or x >= 10 or y >= 20:
+            return False
+        if y >= 0 and grid[y][x] != (0,0,0):
+            return False
  
     return True
  
@@ -277,6 +275,10 @@ def draw_next_shape(shape, surface):
     draw_shape_preview(shape, 'Next Shape', surface, 440)
 
 
+def select_action(outputs):
+    return max(range(len(outputs)), key=outputs.__getitem__)
+
+
 def draw_score(score, surface):
     font = pygame.font.SysFont('comicsans', 24)
     label = font.render(f'Score: {score}', 1, (255,255,255))
@@ -302,10 +304,11 @@ def draw_window(surface, board):
     # pygame.display.update()
  
 
-def draw_neural_net(win, grid, net, activation_treshold):
+def draw_neural_net(win, grid, net):
     
     #Get grid inputs
     outputs = net.get_outputs()
+    selected_action = select_action(outputs)
     
     win_height = win.get_height()
     win_width = win.get_width()
@@ -373,8 +376,8 @@ def draw_neural_net(win, grid, net, activation_treshold):
         win.blit(label, (x_start_point + 58, label_y))
     
     
-    for index, out in enumerate(outputs):
-        if out > activation_treshold:
+    for index in range(len(outputs)):
+        if index == selected_action:
             color = (0,255,0)
         else:
             color = (70,70,70)
@@ -389,11 +392,12 @@ def draw_neural_net(win, grid, net, activation_treshold):
 
     
 class AgentGame:
-    def __init__(self, net, agent_number, window):
+    def __init__(self, net, agent_number, window, log_game_results=False):
         self.net = net
         self.agent_number = agent_number
         self.window = window
-        self.surface = pygame.Surface((s_width, s_height))
+        self.log_game_results = log_game_results
+        self.surface = pygame.Surface((s_width, s_height)) if window else None
         self.games_played = 0
         self.game_results = []
         self.finished = False
@@ -414,10 +418,11 @@ class AgentGame:
         self.start_time = time.time()
         self.game_over_elapsed = 0
         self.round_over = False
-        self.window.title = (
-            f'Agent {self.agent_number} - Game '
-            f'{self.games_played + 1}/{GAMES_PER_AGENT}'
-        )
+        if self.window:
+            self.window.title = (
+                f'Agent {self.agent_number} - Game '
+                f'{self.games_played + 1}/{GAMES_PER_AGENT}'
+            )
 
     def finish_game(self):
         if self.round_over:
@@ -432,12 +437,13 @@ class AgentGame:
         ))
         self.games_played += 1
         self.round_over = True
-        print(
-            f"Agent {self.agent_number}, game "
-            f"{self.games_played}/{GAMES_PER_AGENT}: "
-            f"score={self.score}, pieces={self.score_of_fallen_pieces}, "
-            f"lines={self.level}"
-        )
+        if self.log_game_results:
+            print(
+                f"Agent {self.agent_number}, game "
+                f"{self.games_played}/{GAMES_PER_AGENT}: "
+                f"score={self.score}, pieces={self.score_of_fallen_pieces}, "
+                f"lines={self.level}"
+            )
 
     def handle_key(self, key):
         if key == pygame.K_p:
@@ -480,25 +486,45 @@ class AgentGame:
         elif key == pygame.K_n:
             evolution.fall_speed = 0.01
 
+    def lock_current_piece(self):
+        shape_pos = convert_shape_format(self.current_piece)
+        for position in shape_pos:
+            self.locked_positions[position] = self.current_piece.color
+
+        self.score_of_fallen_pieces += 1
+        self.score += 100
+        self.current_piece = self.next_piece
+        self.next_piece = get_shape()
+        self.change_piece = False
+
+        self.grid = create_grid(self.locked_positions)
+        cleared_score, cleared_lines = clear_rows(
+            self.grid, self.locked_positions
+        )
+        self.score += cleared_score
+        self.level += cleared_lines
+        self.grid = create_grid(self.locked_positions)
+
     def step(self, elapsed_ms, fall_speed):
         if self.finished:
             return
 
         if self.round_over:
             self.game_over_elapsed += elapsed_ms
-            self.surface.fill((0, 0, 0))
-            draw_text_middle('Game over', 42, (255, 255, 255), self.surface)
-            result = pygame.font.SysFont('comicsans', 22).render(
-                f'Agent {self.agent_number} - game '
-                f'{self.games_played}/{GAMES_PER_AGENT}: '
-                f'{self.score} points',
-                1,
-                (255, 255, 255),
-            )
-            self.surface.blit(
-                result,
-                (s_width / 2 - result.get_width() / 2, s_height / 2 + 50),
-            )
+            if self.surface:
+                self.surface.fill((0, 0, 0))
+                draw_text_middle('Game over', 42, (255, 255, 255), self.surface)
+                result = pygame.font.SysFont('comicsans', 22).render(
+                    f'Agent {self.agent_number} - game '
+                    f'{self.games_played}/{GAMES_PER_AGENT}: '
+                    f'{self.score} points',
+                    1,
+                    (255, 255, 255),
+                )
+                self.surface.blit(
+                    result,
+                    (s_width / 2 - result.get_width() / 2, s_height / 2 + 50),
+                )
             if self.game_over_elapsed >= 700:
                 if self.games_played == GAMES_PER_AGENT:
                     averages = [
@@ -513,8 +539,11 @@ class AgentGame:
             return
 
         if self.paused:
-            self.surface.fill((0, 0, 0))
-            draw_text_middle('Paused (P to resume)', 32, (255, 255, 255), self.surface)
+            if self.surface:
+                self.surface.fill((0, 0, 0))
+                draw_text_middle(
+                    'Paused (P to resume)', 32, (255, 255, 255), self.surface
+                )
             return
 
         self.grid = create_grid(self.locked_positions)
@@ -527,8 +556,9 @@ class AgentGame:
             if not valid_space(self.current_piece, self.grid) and self.current_piece.y > 0:
                 self.current_piece.y -= 1
                 self.change_piece = True
-                self.score_of_fallen_pieces += 1
-                self.score += 100
+
+        if self.change_piece:
+            self.lock_current_piece()
 
         self.net.read_inputs(self.grid, self.current_piece, self.next_piece)
         self.net.layers[0].forward(self.net.inputs)
@@ -538,20 +568,22 @@ class AgentGame:
         self.net.layers[2].forward(self.net.layers[1].output)
         self.net.layers[2].activation_sigmoid(self.net.layers[2].output)
         nn_key_outputs = self.net.get_outputs()
+        action = select_action(nn_key_outputs)
 
-        if nn_key_outputs[0] > 0.5:
+        if action == 0:
             self.current_piece.x -= 1
             if not valid_space(self.current_piece, self.grid):
                 self.current_piece.x += 1
-        if nn_key_outputs[1] > 0.5:
+        elif action == 1:
             while valid_space(self.current_piece, self.grid):
                 self.current_piece.y += 1
             self.current_piece.y -= 1
-        if nn_key_outputs[2] > 0.5:
+            self.change_piece = True
+        elif action == 2:
             self.current_piece.x += 1
             if not valid_space(self.current_piece, self.grid):
                 self.current_piece.x -= 1
-        if nn_key_outputs[3] > 0.5 and self.rotations_this_step < 2:
+        elif action == 3 and self.rotations_this_step < 2:
             old_rotation = self.current_piece.rotation
             self.current_piece.rotation = (
                 old_rotation + 1
@@ -561,103 +593,113 @@ class AgentGame:
             else:
                 self.current_piece.rotation = old_rotation
 
+        if self.change_piece:
+            self.lock_current_piece()
+
         shape_pos = convert_shape_format(self.current_piece)
         for x, y in shape_pos:
             if y > -1:
                 self.grid[y][x] = self.current_piece.color
 
-        if self.change_piece:
-            for position in shape_pos:
-                self.locked_positions[position] = self.current_piece.color
-            self.current_piece = self.next_piece
-            self.next_piece = get_shape()
-            self.change_piece = False
-            cleared_score, cleared_lines = clear_rows(
-                self.grid, self.locked_positions
+        if self.surface:
+            self.surface.fill((0, 0, 0))
+            draw_window(self.surface, self.grid)
+            draw_score(self.score, self.surface)
+            draw_shape_preview(
+                self.current_piece, 'Current Shape', self.surface, 260
             )
-            self.score += cleared_score
-            self.level += cleared_lines
-
-        self.surface.fill((0, 0, 0))
-        draw_window(self.surface, self.grid)
-        draw_score(self.score, self.surface)
-        draw_shape_preview(self.current_piece, 'Current Shape', self.surface, 260)
-        draw_next_shape(self.next_piece, self.surface)
-        draw_neural_net(self.surface, self.grid, self.net, 0.5)
+            draw_next_shape(self.next_piece, self.surface)
+            draw_neural_net(self.surface, self.grid, self.net)
 
         if check_lost(self.locked_positions):
             self.finish_game()
 
 
-def run_training():
+def run_training(display_mode, log_game_results=False):
     global evolution
 
-    pygame.init()
+    visible_agent_count = {
+        'headless': 0,
+        'one': 1,
+        'all': AGENTS_PER_BATCH,
+    }[display_mode]
+    has_display = visible_agent_count > 0
+    if has_display:
+        pygame.init()
+
     evolution = EvolutionAlgorithm()
-    evolution.number_of_agents = 20
-    evolution.number_of_generations = 100
+    evolution.number_of_agents = NUMBER_OF_AGENTS_IN_GENERATION
+    evolution.number_of_generations = NUMBER_OF_GENERATIONS
     evolution.populate_list_of_neural_nets()
 
-    fig, ax = plt.subplots()
+    plot_enabled = has_display
+    if plot_enabled:
+        import matplotlib.pyplot as plt
+        from matplotlib.animation import FuncAnimation
 
-    def animate(_):
-        generations = list(evolution.list_of_all_generations)
-        if not generations or generations[-1] is not evolution.list_of_neural_nets:
-            generations.append(evolution.list_of_neural_nets)
+        fig, ax = plt.subplots()
 
-        generation_scores = [
-            sum(agent.score for agent in generation) / len(generation)
-            for generation in generations
-            if generation
-        ]
-        ax.clear()
-        ax.plot(range(1, len(generation_scores) + 1), generation_scores)
-        ax.set(
-            xlabel='generation',
-            ylabel=f'average score per agent ({GAMES_PER_AGENT} games)',
-            title='Average agent score by generation',
+        def animate(_):
+            generations = list(evolution.list_of_all_generations)
+            if not generations or generations[-1] is not evolution.list_of_neural_nets:
+                generations.append(evolution.list_of_neural_nets)
+
+            generation_scores = [
+                sum(agent.score for agent in generation) / len(generation)
+                for generation in generations
+                if generation
+            ]
+            ax.clear()
+            ax.plot(range(1, len(generation_scores) + 1), generation_scores)
+            ax.set(
+                xlabel='generation',
+                ylabel=f'average score per agent ({GAMES_PER_AGENT} games)',
+                title='Average agent score by generation',
+            )
+            ax.grid()
+
+        animation = FuncAnimation(fig, animate, interval=1000)
+        plt.tight_layout()
+
+        desktop_width, desktop_height = pygame.display.get_desktop_sizes()[0]
+        columns = 5 if display_mode == 'all' else 1
+        rows = (visible_agent_count + columns - 1) // columns
+        gap = 12
+        chart_width = 650
+        chart_side_by_side = desktop_width >= (
+            columns * s_width
+            + (columns - 1) * gap
+            + gap
+            + chart_width
+            + 20
         )
-        ax.grid()
+        available_game_width = desktop_width - 20
+        if chart_side_by_side:
+            available_game_width -= chart_width + gap
+        window_width = min(
+            s_width,
+            max(1, (available_game_width - gap * (columns - 1)) // columns),
+        )
+        window_height = min(
+            s_height,
+            max(1, (desktop_height - 60 - gap * (rows - 1)) // rows),
+        )
+        grid_width = columns * window_width + (columns - 1) * gap
+        grid_height = rows * window_height + (rows - 1) * gap
+        start_x = max(0, (desktop_width - grid_width) // 2)
+        start_y = max(0, (desktop_height - grid_height) // 2)
+        if chart_side_by_side:
+            start_x = max(10, (available_game_width - grid_width) // 2 + 10)
+            chart_window = getattr(fig.canvas.manager, 'window', None)
+            if hasattr(chart_window, 'wm_geometry'):
+                chart_x = start_x + grid_width + gap
+                chart_y = max(0, (desktop_height - 500) // 2)
+                chart_window.wm_geometry(f'+{chart_x}+{chart_y}')
 
-    animation = FuncAnimation(fig, animate, interval=1000)
-    plt.tight_layout()
-    desktop_width, desktop_height = pygame.display.get_desktop_sizes()[0]
-    columns = 5
-    rows = (AGENTS_PER_BATCH + columns - 1) // columns
-    gap = 12
-    chart_width = 650
-    chart_side_by_side = desktop_width >= (
-        columns * s_width
-        + (columns - 1) * gap
-        + gap
-        + chart_width
-        + 20
-    )
-    available_game_width = desktop_width - 20
-    if chart_side_by_side:
-        available_game_width -= chart_width + gap
-    window_width = min(
-        s_width,
-        max(1, (available_game_width - gap * (columns - 1)) // columns),
-    )
-    window_height = min(
-        s_height,
-        max(1, (desktop_height - 60 - gap * (rows - 1)) // rows),
-    )
-    grid_width = columns * window_width + (columns - 1) * gap
-    grid_height = rows * window_height + (rows - 1) * gap
-    start_x = max(0, (desktop_width - grid_width) // 2)
-    start_y = max(0, (desktop_height - grid_height) // 2)
-    if chart_side_by_side:
-        start_x = max(10, (available_game_width - grid_width) // 2 + 10)
-        chart_window = getattr(fig.canvas.manager, 'window', None)
-        if hasattr(chart_window, 'wm_geometry'):
-            chart_x = start_x + grid_width + gap
-            chart_y = max(0, (desktop_height - 500) // 2)
-            chart_window.wm_geometry(f'+{chart_x}+{chart_y}')
-
-    plt.show(block=False)
-    frame_clock = pygame.time.Clock()
+        plt.show(block=False)
+        frame_clock = pygame.time.Clock()
+    else:
+        columns = 0
 
     for generation_index in range(evolution.number_of_generations):
         print(f"\n---------- Current generation: {generation_index + 1} -----------\n")
@@ -667,63 +709,85 @@ def run_training():
                 batch_start:batch_start + AGENTS_PER_BATCH
             ]
             windows = []
+            games = []
             games_by_window = {}
 
             for batch_index, net in enumerate(batch_nets):
-                slot = batch_index
-                position = (
-                    start_x + (slot % columns) * (window_width + gap),
-                    start_y + (slot // columns) * (window_height + gap),
-                )
                 agent_number = batch_start + batch_index + 1
-                window = Window(
-                    f'Agent {agent_number} - Game 1/{GAMES_PER_AGENT}',
-                    size=(window_width, window_height),
-                    position=position,
+                window = None
+                renderer = None
+                texture = None
+                if batch_index < visible_agent_count:
+                    slot = batch_index
+                    position = (
+                        start_x + (slot % columns) * (window_width + gap),
+                        start_y + (slot // columns) * (window_height + gap),
+                    )
+                    window = Window(
+                        f'Agent {agent_number} - Game 1/{GAMES_PER_AGENT}',
+                        size=(window_width, window_height),
+                        position=position,
+                    )
+                    renderer = Renderer(window)
+
+                game = AgentGame(
+                    net,
+                    agent_number,
+                    window,
+                    log_game_results=log_game_results,
                 )
-                renderer = Renderer(window)
-                game = AgentGame(net, agent_number, window)
-                texture = Texture.from_surface(renderer, game.surface)
-                windows.append((window, renderer, texture))
-                games_by_window[window.id] = (game, renderer, texture)
+                if renderer:
+                    texture = Texture.from_surface(renderer, game.surface)
+                    windows.append(window)
+                    games_by_window[window.id] = game
+                games.append((game, renderer, texture))
 
             while (
                 not evolution.terminate
-                and any(not game.finished for game, _, _ in games_by_window.values())
+                and any(not game.finished for game, _, _ in games)
             ):
-                elapsed_ms = frame_clock.tick(60)
-                events = pygame.event.get()
-                for event in events:
-                    if event.type in (pygame.QUIT, getattr(pygame, 'WINDOWCLOSE', -1)):
-                        evolution.terminate = True
-                        break
-                    if event.type == pygame.KEYDOWN:
-                        window_id = getattr(
-                            event, 'window', getattr(event, 'windowID', None)
-                        )
-                        game_entry = games_by_window.get(window_id)
-                        if game_entry is not None:
-                            game_entry[0].handle_key(event.key)
+                if has_display:
+                    frame_clock.tick(60)
+                    elapsed_ms = SIMULATION_STEP_MS
+                    for event in pygame.event.get():
+                        if event.type in (
+                            pygame.QUIT,
+                            getattr(pygame, 'WINDOWCLOSE', -1),
+                        ):
+                            evolution.terminate = True
+                            break
+                        if event.type == pygame.KEYDOWN:
+                            window_id = getattr(
+                                event, 'window', getattr(event, 'windowID', None)
+                            )
+                            game = games_by_window.get(window_id)
+                            if game is not None:
+                                game.handle_key(event.key)
+                else:
+                    elapsed_ms = SIMULATION_STEP_MS
 
                 if evolution.terminate:
                     break
 
-                for game, renderer, texture in games_by_window.values():
+                for game, renderer, texture in games:
                     game.step(elapsed_ms, evolution.fall_speed)
-                    texture.update(game.surface)
-                    renderer.clear()
-                    renderer.blit(
-                        texture,
-                        pygame.Rect(0, 0, window_width, window_height),
-                    )
-                    renderer.present()
+                    if renderer:
+                        texture.update(game.surface)
+                        renderer.clear()
+                        renderer.blit(
+                            texture,
+                            pygame.Rect(0, 0, window_width, window_height),
+                        )
+                        renderer.present()
 
-                plt.pause(0.001)
+                if plot_enabled:
+                    plt.pause(0.001)
 
-            for window, _, _ in windows:
+            for window in windows:
                 window.destroy()
             windows.clear()
             games_by_window.clear()
+            games.clear()
 
             if evolution.terminate:
                 break
@@ -737,16 +801,39 @@ def run_training():
         if evolution.terminate:
             break
 
+        agent_scores = [agent.score for agent in evolution.list_of_neural_nets]
+        average_score = sum(agent_scores) / len(agent_scores)
+        print(
+            f"\n\nGeneration {generation_index + 1} average score: "
+            f"{average_score:.2f} across {len(agent_scores)} agents "
+            f"({GAMES_PER_AGENT} games per agent)"
+        )
+
         evolution.save_last_generation()
         evolution.choose_the_best_agent()
         evolution.crossover()
         evolution.mutate()
 
     evolution.final_results()
-    pygame.quit()
-    plt.show()
+    if has_display:
+        pygame.quit()
+    if plot_enabled:
+        plt.show()
 
 
 if __name__ == '__main__':
-    run_training()
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        '--display-mode',
+        choices=('headless', 'one', 'all'),
+        default='all',
+        help='render no agents, one agent per batch, or all ten agents',
+    )
+    parser.add_argument(
+        '--log-games',
+        action='store_true',
+        help='print each agent game result (disabled by default)',
+    )
+    arguments = parser.parse_args()
+    run_training(arguments.display_mode, log_game_results=arguments.log_games)
 

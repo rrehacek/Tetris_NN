@@ -6,13 +6,10 @@ Created on Fri May 22 20:33:53 2020
 @author: radekrehacek
 """
 
-from neural_network import INPUT_COUNT, Layer, NeuralNetwork
+from neural_network import INPUT_COUNT, OUTPUT_COUNT, Layer, NeuralNetwork
 import copy
 import numpy as np
 import random
-import matplotlib
-import matplotlib.pyplot as plt
-from matplotlib.animation import FuncAnimation
 
 ELITE_COUNT = 2
 MUTATION_RATE = 0.1
@@ -43,7 +40,7 @@ class EvolutionAlgorithm():
             
             layer1 = Layer(INPUT_COUNT, 100)
             layer2 = Layer(100, 10)
-            layer3 = Layer(10, 4)
+            layer3 = Layer(10, OUTPUT_COUNT)
 
             net.layers.append(layer1)
             net.layers.append(layer2)
@@ -82,7 +79,7 @@ class EvolutionAlgorithm():
             
             layer1 = Layer(INPUT_COUNT, 100)
             layer2 = Layer(100, 10)
-            layer3 = Layer(10, 4)
+            layer3 = Layer(10, OUTPUT_COUNT)
 
             net.layers.append(layer1)
             net.layers.append(layer2)

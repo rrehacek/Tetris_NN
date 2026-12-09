@@ -9,6 +9,7 @@ Created on Sun May 31 16:19:42 2020
 import numpy as np
 
 INPUT_COUNT = 230
+OUTPUT_COUNT = 5
 SHAPE_COUNT = 7
 
 
@@ -90,11 +91,7 @@ class NeuralNetwork():
         ))
         
     def get_outputs(self):
-        self.out_left = self.layers[-1].output[0]
-        self.out_down = self.layers[-1].output[1]
-        self.out_right = self.layers[-1].output[2]
-        self.out_rotate = self.layers[-1].output[3]
-        return (self.out_left, self.out_down, self.out_right, self.out_rotate)
+        return tuple(self.layers[-1].output)
 
         
     def save_score(self, time, piece, level, score):

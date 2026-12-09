@@ -5,9 +5,38 @@ import numpy as np
 
 from evolution_algo import EvolutionAlgorithm
 from neural_network import Layer, NeuralNetwork
+from tetris_neuro_22 import AgentGame, OUTPUT_ACTIONS, select_action
 
 
 class NeuralNetworkTests(unittest.TestCase):
+    def test_per_game_logs_are_opt_in(self):
+        with patch('builtins.print') as print_mock:
+            game = AgentGame(object(), 20, None)
+            game.finish_game()
+            print_mock.assert_not_called()
+
+            logged_game = AgentGame(
+                object(), 53, None, log_game_results=True
+            )
+            logged_game.score = 900
+            logged_game.score_of_fallen_pieces = 9
+            logged_game.finish_game()
+
+        print_mock.assert_called_once()
+        self.assertIn('Agent 53, game 1/', print_mock.call_args.args[0])
+        self.assertIn('score=900, pieces=9, lines=0', print_mock.call_args.args[0])
+
+    def test_action_selection_returns_one_action_including_no_op(self):
+        self.assertEqual(len(OUTPUT_ACTIONS), 5)
+        self.assertEqual(
+            select_action((0.9, 0.8, 0.1, 0.2, 0.3)),
+            0,
+        )
+        self.assertEqual(
+            select_action((0.1, 0.2, 0.3, 0.4, 0.8)),
+            4,
+        )
+
     def test_layer_forward_adds_per_neuron_bias(self):
         layer = Layer(2, 2)
         layer.weights = np.array([[1.0, 2.0], [3.0, 4.0]])
