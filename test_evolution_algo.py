@@ -7,6 +7,7 @@ from evolution_algo import EvolutionAlgorithm
 from neural_network import (
     Layer,
     NeuralNetwork,
+    OUTPUT_COUNT,
     count_bumpiness,
     count_holes,
 )
@@ -30,20 +31,12 @@ class NeuralNetworkTests(unittest.TestCase):
         self.assertEqual(count_bumpiness(grid), 5)
         self.assertEqual(count_bumpiness([[(0, 0, 0)]]), 0)
 
-    def test_holes_reduce_fitness_when_saving_score(self):
+    def test_save_score_aggregates_fitness_and_board_metrics(self):
         net = NeuralNetwork()
 
-        net.save_score(10, 5, 2, 500, number_of_holes=2)
+        net.save_score(10, 5, 2, 200, number_of_holes=2, bumpiness=3)
 
-        self.assertEqual(net.score, 300)
-        self.assertEqual(net.number_of_holes, 2)
-
-    def test_holes_and_bumpiness_reduce_training_fitness(self):
-        net = NeuralNetwork()
-
-        net.save_score(10, 5, 2, 500, number_of_holes=2, bumpiness=3)
-
-        self.assertEqual(net.score, 0)
+        self.assertEqual(net.score, 200)
         self.assertEqual(net.number_of_holes, 2)
         self.assertEqual(net.bumpiness, 3)
 
@@ -64,16 +57,14 @@ class NeuralNetworkTests(unittest.TestCase):
         self.assertIn('Agent 53, game 1/', print_mock.call_args.args[0])
         self.assertIn('score=900, pieces=9, lines=0', print_mock.call_args.args[0])
 
-    def test_action_selection_returns_one_action_including_no_op(self):
-        self.assertEqual(len(OUTPUT_ACTIONS), 5)
-        self.assertEqual(
-            select_action((0.9, 0.8, 0.1, 0.2, 0.3)),
-            0,
-        )
-        self.assertEqual(
-            select_action((0.1, 0.2, 0.3, 0.4, 0.8)),
-            4,
-        )
+    def test_action_selection_chooses_highest_scoring_legal_placement(self):
+        self.assertEqual(len(OUTPUT_ACTIONS), OUTPUT_COUNT)
+        outputs = [-1.0] * OUTPUT_COUNT
+        outputs[5] = 0.5
+        outputs[9] = 100.0
+
+        self.assertEqual(select_action(outputs), 9)
+        self.assertEqual(select_action(outputs, legal_actions=(5, 7)), 5)
 
     def test_layer_forward_adds_per_neuron_bias(self):
         layer = Layer(2, 2)
@@ -84,7 +75,7 @@ class NeuralNetworkTests(unittest.TestCase):
 
         np.testing.assert_array_equal(layer.output, [5.5, 7.5])
 
-    def test_board_and_column_height_inputs_are_normalized(self):
+    def test_compact_board_and_piece_inputs_are_normalized(self):
         class Piece:
             shape = [object(), object()]
             shape_index = 2
@@ -100,11 +91,11 @@ class NeuralNetworkTests(unittest.TestCase):
         net = NeuralNetwork()
         net.read_inputs(grid, Piece(), Piece())
 
-        self.assertEqual(len(net.inputs), 230)
-        self.assertEqual(net.inputs[0], 0)
-        self.assertEqual(net.inputs[10], 0)
-        self.assertEqual(net.inputs[20], 1)
-        self.assertEqual(net.inputs[200:210], [0.9, 0.8] + [0.0] * 8)
+        self.assertEqual(len(net.inputs), 34)
+        self.assertEqual(net.inputs[:10], [0.9, 0.8] + [0.0] * 8)
+        self.assertEqual(net.inputs[10:20], [0.8, 0.75] + [0.0] * 8)
+        self.assertEqual(net.inputs[20:27], [0, 0, 1, 0, 0, 0, 0])
+        self.assertEqual(net.inputs[27:34], [0, 0, 1, 0, 0, 0, 0])
         self.assertTrue(all(0 <= value <= 1 for value in net.inputs))
 
 

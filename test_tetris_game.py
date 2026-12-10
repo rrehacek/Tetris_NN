@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from neural_network import INPUT_COUNT, OUTPUT_COUNT, Layer, NeuralNetwork
 from tetris_neuro_22 import (
     AgentGame,
     O,
@@ -12,6 +13,7 @@ from tetris_neuro_22 import (
     average_scores_by_generation,
     convert_shape_format,
     create_grid,
+    evaluated_agent_scores,
     generate_piece_sequences,
     valid_space,
     validate_agents,
@@ -46,22 +48,33 @@ class StubNetwork:
 
     def get_outputs(self):
         action = next(self.actions)
-        return tuple(float(index == action) for index in range(5))
+        return tuple(
+            float(index == action) for index in range(OUTPUT_COUNT)
+        )
 
 
 class ValidSpaceTests(unittest.TestCase):
     def test_average_scores_by_generation_skips_empty_generations(self):
-        first_generation = [
-            SimpleNamespace(score=10),
-            SimpleNamespace(score=20),
-        ]
-        second_generation = [SimpleNamespace(score=-2)]
-
         self.assertEqual(
             average_scores_by_generation(
-                [first_generation, [], second_generation]
+                [[10, 20], [], [-2]]
             ),
             [15, -2],
+        )
+
+    def test_average_scores_excludes_agents_without_completed_evaluations(self):
+        generation = [
+            SimpleNamespace(score=30, evaluated=True),
+            SimpleNamespace(score=0, evaluated=False),
+            SimpleNamespace(score=0, evaluated=True),
+        ]
+
+        self.assertEqual(evaluated_agent_scores(generation), [30, 0])
+        self.assertEqual(
+            average_scores_by_generation(
+                [evaluated_agent_scores(generation)]
+            ),
+            [15],
         )
 
     def test_spawn_above_board_is_allowed_when_piece_stays_within_columns(self):
@@ -84,45 +97,77 @@ class PieceLockingTests(unittest.TestCase):
         game.grid = create_grid()
         return game, net
 
-    def test_gravity_collision_locks_before_policy_action(self):
+    def test_network_selects_rotation_and_column_and_locks_piece(self):
+        game, net = self.make_game([24])
+        game.current_piece = Piece(5, 0, T)
+        placed_piece = game.current_piece
+
+        game.step(100)
+
+        self.assertEqual(placed_piece.rotation, 2)
+        self.assertEqual(
+            min(x for x, _ in convert_shape_format(placed_piece)),
+            4,
+        )
+        self.assertEqual(len(net.observed_pieces), 1)
+
+    def test_real_network_scores_legal_placements(self):
+        net = NeuralNetwork()
+        net.layers = [
+            Layer(INPUT_COUNT, 100),
+            Layer(100, 10),
+            Layer(10, OUTPUT_COUNT),
+        ]
+        game = AgentGame(net, 1, None, piece_sequences=((0,),))
+
+        game.step(0)
+
+        self.assertEqual(len(net.inputs), INPUT_COUNT)
+        self.assertEqual(len(net.get_outputs()), OUTPUT_COUNT)
+        self.assertIsNotNone(game.selected_placement_index)
+        self.assertTrue(valid_space(game.current_piece, game.grid))
+
+        for _ in range(25):
+            game.step(100)
+            if game.round_over:
+                break
+
+        self.assertEqual(game.pieces_placed, 1)
+        self.assertTrue(game.round_over)
+
+    def test_placement_selection_uses_linear_scores_and_ignores_invalid_moves(self):
         game, net = self.make_game([0])
-        game.current_piece.y = 20
-        landed_positions = set(convert_shape_format(game.current_piece))
+        outputs = [-2.0] * OUTPUT_COUNT
+        outputs[9] = 100.0
+        outputs[6] = 1.5
+        net.get_outputs = lambda: tuple(outputs)
 
-        with patch(
-            'tetris_neuro_22.get_shape', return_value=Piece(5, 0, T)
+        with patch.object(
+            net.layers[2],
+            'activation_sigmoid',
+            side_effect=AssertionError('Output scores must remain linear.'),
         ):
-            game.step(1000, 0.1)
+            game.step(0)
 
-        self.assertEqual(set(game.locked_positions), landed_positions)
-        self.assertIs(net.observed_pieces[0], game.current_piece)
-        self.assertEqual(game.current_piece.x, 4)
+        self.assertEqual(min(x for x, _ in game.locked_positions), 6)
+        self.assertEqual(game.selected_placement_index, 6)
 
-    def test_hard_drop_locks_piece_before_following_policy_decision(self):
-        game, net = self.make_game([1, 0])
-        dropped_piece = game.current_piece
-        landed_positions = set()
+    def test_selected_piece_is_hard_dropped_into_chosen_column(self):
+        game, net = self.make_game([6])
+        placed_piece = game.current_piece
 
-        while valid_space(dropped_piece, game.grid):
-            dropped_piece.y += 1
-        dropped_piece.y -= 1
-        landed_positions.update(convert_shape_format(dropped_piece))
-        dropped_piece.y = 0
+        game.step(0)
 
-        with patch(
-            'tetris_neuro_22.get_shape', return_value=Piece(5, 0, T)
-        ):
-            game.step(0, 1)
-
-        self.assertEqual(set(game.locked_positions), landed_positions)
-        self.assertIsNot(game.current_piece, net.observed_pieces[0])
-        self.assertEqual(game.current_piece.x, 5)
-
-        game.step(0, 1)
-
-        self.assertIs(net.observed_pieces[1], game.current_piece)
-        for x, y in landed_positions:
-            self.assertNotEqual(net.observed_grids[1][y][x], (0, 0, 0))
+        self.assertEqual(game.pieces_placed, 1)
+        self.assertEqual(
+            set(game.locked_positions),
+            set(convert_shape_format(placed_piece)),
+        )
+        self.assertEqual(
+            min(x for x, _ in game.locked_positions),
+            6,
+        )
+        self.assertEqual(len(net.observed_pieces), 1)
 
     def test_agents_receive_the_same_piece_sequence(self):
         sequences = generate_piece_sequences(2, 10, random.Random(123))
@@ -170,11 +215,23 @@ class PieceLockingTests(unittest.TestCase):
         game.locked_positions = {(0, 10): (255, 0, 0)}
 
         game.finish_game()
-        game.step(700, 0.1)
+        game.step(700)
 
         self.assertEqual(len(net.saved_scores), 1)
         self.assertEqual(net.saved_scores[0][4], 9)
         self.assertEqual(net.saved_scores[0][5], 10)
+
+    def test_piece_lock_applies_board_penalties_to_fitness_immediately(self):
+        game, _ = self.make_game([])
+        game.current_piece.y = 10
+
+        with patch('tetris_neuro_22.count_holes', return_value=2), patch(
+            'tetris_neuro_22.count_bumpiness', return_value=3
+        ):
+            game.lock_current_piece()
+
+        self.assertEqual(game.score, 10)
+        self.assertEqual(game.fitness_score, -490)
 
     def test_seed_reproduces_piece_sequences(self):
         first = generate_piece_sequences(2, 10, random.Random(123))
@@ -188,9 +245,9 @@ class PieceLockingTests(unittest.TestCase):
         net = StubNetwork([1])
         net.score = 900
 
-        result = validate_agents([net], ((3,),), fall_speed=1)
+        result = validate_agents([net], ((3,),))
 
-        self.assertEqual(result, [(net, 100)])
+        self.assertEqual(result, [(net, -390)])
         self.assertEqual(net.score, 900)
 
 

@@ -8,37 +8,44 @@ Created on Sun May 31 16:19:42 2020
 
 import numpy as np
 
-INPUT_COUNT = 230
-OUTPUT_COUNT = 5
 SHAPE_COUNT = 7
+BOARD_WIDTH = 10
+BOARD_HEIGHT = 20
+ROTATION_COUNT = 4
+INPUT_COUNT = (
+    BOARD_WIDTH * 2 + SHAPE_COUNT * 2
+)
+OUTPUT_COUNT = BOARD_WIDTH * ROTATION_COUNT
 HOLE_PENALTY = 100
 BUMPINESS_PENALTY = 100
 
 
-def count_holes(grid):
-    holes = 0
+def get_column_metrics(grid):
+    column_heights = []
+    column_holes = []
     for column in zip(*grid):
         occupied_above = False
-        for cell in column:
+        height = 0
+        holes = 0
+        for row, cell in enumerate(column):
             if cell != (0, 0, 0):
                 occupied_above = True
+                if height == 0:
+                    height = len(column) - row
             elif occupied_above:
                 holes += 1
-    return holes
+        column_heights.append(height)
+        column_holes.append(holes)
+    return column_heights, column_holes
+
+
+def count_holes(grid):
+    _, column_holes = get_column_metrics(grid)
+    return sum(column_holes)
 
 
 def count_bumpiness(grid):
-    column_heights = []
-    for column in zip(*grid):
-        height = next(
-            (
-                len(column) - row
-                for row, cell in enumerate(column)
-                if cell != (0, 0, 0)
-            ),
-            0,
-        )
-        column_heights.append(height)
+    column_heights, _ = get_column_metrics(grid)
     return sum(
         abs(left - right)
         for left, right in zip(column_heights, column_heights[1:])
@@ -59,10 +66,6 @@ class Layer():
         self.output = np.maximum(0, inputs)
 
 
-    def activation_sigmoid(self, inputs):
-        self.output = 1/(1+np.exp(-inputs))
-
-
 
 class NeuralNetwork():
     INPUT_COUNT = INPUT_COUNT
@@ -75,53 +78,21 @@ class NeuralNetwork():
         self.score = 0
         self.number_of_holes = 0
         self.bumpiness = 0
+        self.evaluated = False
 
     def read_inputs(self, grid, current_piece, next_piece):
-        self.inputs = []
-        # Create a vector out of grid and use it as an input
-        for row in grid:
-            for cell in row:
-                # print("1" if cell != (0,0,0) else "0")
-                self.inputs.append(1 if cell != (0,0,0) else 0)
-
-
-        self.collumns_heights = [0 for _ in range(10)]
-
-        # Read height of each collumn and use it as another 10 inputs
-        for i_row, row in enumerate(grid):
-            for i_cell, cell in enumerate(row):
-                if cell != (0,0,0):
-                    if self.collumns_heights[i_cell] == 0:
-                        self.collumns_heights[i_cell] = 20-i_row
-                        # print(f"Height of col: {self.collumns_heights[i_cell]}")
-                        
-                        # for i in range(1, 20-i_row):
-                        #     if grid[i_row-i][i_cell] == (0,0,0):
-                        #         self.number_of_holes += 1
-                        #         print(self.number_of_holes)
-                                
-                        break
-        
-                    
-        
-        
-        self.inputs.extend(height / 20 for height in self.collumns_heights)
+        column_heights, column_holes = get_column_metrics(grid)
+        self.column_heights = column_heights
+        self.inputs = [height / BOARD_HEIGHT for height in column_heights]
+        self.inputs.extend(
+            holes / BOARD_HEIGHT for holes in column_holes
+        )
 
         for piece in (current_piece, next_piece):
             self.inputs.extend(
                 1 if shape_index == piece.shape_index else 0
                 for shape_index in range(SHAPE_COUNT)
             )
-
-        current_rotation = current_piece.rotation % len(current_piece.shape)
-        self.inputs.extend(
-            1 if rotation == current_rotation else 0
-            for rotation in range(4)
-        )
-        self.inputs.extend((
-            max(0, min(1, current_piece.x / 10)),
-            max(0, min(1, current_piece.y / 20)),
-        ))
         
     def get_outputs(self):
         return tuple(self.layers[-1].output)
@@ -133,13 +104,10 @@ class NeuralNetwork():
         self.time_score += time
         self.piece_score += piece
         self.level_score += level      
-        self.score += (
-            score
-            - HOLE_PENALTY * number_of_holes
-            - BUMPINESS_PENALTY * bumpiness
-        )
+        self.score += score
         self.number_of_holes += number_of_holes
         self.bumpiness += bumpiness
+        self.evaluated = True
         
 
     def get_score(self):
@@ -153,6 +121,7 @@ class NeuralNetwork():
         self.score = 0
         self.number_of_holes = 0
         self.bumpiness = 0
+        self.evaluated = False
         
             
                     

@@ -30,7 +30,6 @@ class EvolutionAlgorithm():
         self.list_of_all_generations = []
         
         self.terminate = False
-        self.fall_speed = 0.1
 
 
     def populate_list_of_neural_nets(self):
@@ -143,7 +142,7 @@ class EvolutionAlgorithm():
                 print(agent.get_score()[-2], end=", ", flush=True)
         
         
-        print("\n\n\nScore:")
+        print("\n\n\nFitness:")
         for i, generation in enumerate(self.list_of_all_generations):
             print(f"\n{i+1}.generation: ", end="", flush=True)
             for agent in generation:
@@ -174,7 +173,7 @@ class EvolutionAlgorithm():
             print(sum_of_level_score/len(generation))
         
         
-        print("\n\nAverage score per generation:\n")
+        print("\n\nAverage fitness per generation:\n")
         for i, generation in enumerate(self.list_of_all_generations):
             print(f"{i+1}.generation: ", end="", flush=True)
             
