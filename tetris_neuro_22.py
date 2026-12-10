@@ -10,7 +10,7 @@ import pygame
 from pygame._sdl2.video import Renderer, Texture, Window
 import random
 from evolution_algo import EvolutionAlgorithm
-from neural_network import count_holes
+from neural_network import count_bumpiness, count_holes
 import time
 
 
@@ -26,12 +26,12 @@ s_height = 660
 play_width = 200
 play_height = 400
 block_size = 20
-NUMBER_OF_AGENTS_IN_GENERATION = 100
-NUMBER_OF_GENERATIONS = 100
-GAMES_PER_AGENT = 5
+NUMBER_OF_AGENTS_IN_GENERATION = 50
+NUMBER_OF_GENERATIONS = 50
+GAMES_PER_AGENT = 3
 PIECES_PER_GAME = 1000
 VALIDATION_AGENT_COUNT = 10
-AGENTS_PER_BATCH = 100
+AGENTS_PER_BATCH = 50
 SIMULATION_STEP_MS = 1000 / 60
 
 top_left_x = (s_width - play_width) // 2
@@ -223,6 +223,14 @@ def generate_piece_sequences(game_count, pieces_per_game, rng=None):
         tuple(rng.randrange(len(shapes)) for _ in range(pieces_per_game))
         for _ in range(game_count)
     )
+
+
+def average_scores_by_generation(generations):
+    return [
+        sum(agent.score for agent in generation) / len(generation)
+        for generation in generations
+        if generation
+    ]
 
 
 def draw_text_middle(text, size, color, surface):
@@ -489,12 +497,14 @@ class AgentGame:
             return
 
         elapsed = time.time() - self.start_time
+        final_grid = create_grid(self.locked_positions)
         self.game_results.append((
             elapsed,
             self.score_of_fallen_pieces,
             self.level,
             self.score,
-            count_holes(create_grid(self.locked_positions)),
+            count_holes(final_grid),
+            count_bumpiness(final_grid),
         ))
         self.games_played += 1
         self.round_over = True
@@ -602,6 +612,10 @@ class AgentGame:
                     ]
                     averages.append(
                         sum(result[4] for result in self.game_results)
+                        / self.games_per_agent
+                    )
+                    averages.append(
+                        sum(result[5] for result in self.game_results)
                         / self.games_per_agent
                     )
                     if self.record_score:
@@ -718,7 +732,9 @@ def validate_agents(agents, piece_sequences, fall_speed):
     ]
 
 
-def run_training(display_mode, log_game_results=False, seed=None):
+def run_training(
+    display_mode, log_game_results=False, seed=None, plot_headless=False
+):
     global evolution
 
     training_rng = random.Random(seed)
@@ -741,10 +757,9 @@ def run_training(display_mode, log_game_results=False, seed=None):
     evolution.number_of_generations = NUMBER_OF_GENERATIONS
     evolution.populate_list_of_neural_nets()
 
-    plot_enabled = has_display
+    plot_enabled = has_display or plot_headless
     if plot_enabled:
         import matplotlib.pyplot as plt
-        from matplotlib.animation import FuncAnimation
 
         fig, ax = plt.subplots()
 
@@ -753,11 +768,7 @@ def run_training(display_mode, log_game_results=False, seed=None):
             if not generations or generations[-1] is not evolution.list_of_neural_nets:
                 generations.append(evolution.list_of_neural_nets)
 
-            generation_scores = [
-                sum(agent.score for agent in generation) / len(generation)
-                for generation in generations
-                if generation
-            ]
+            generation_scores = average_scores_by_generation(generations)
             ax.clear()
             ax.plot(range(1, len(generation_scores) + 1), generation_scores)
             ax.set(
@@ -767,9 +778,13 @@ def run_training(display_mode, log_game_results=False, seed=None):
             )
             ax.grid()
 
-        animation = FuncAnimation(fig, animate, interval=1000)
+        if has_display:
+            from matplotlib.animation import FuncAnimation
+
+            animation = FuncAnimation(fig, animate, interval=1000)
         plt.tight_layout()
 
+    if has_display:
         desktop_width, desktop_height = pygame.display.get_desktop_sizes()[0]
         columns = 5 if display_mode == 'all' else 1
         rows = (visible_agent_count + columns - 1) // columns
@@ -805,10 +820,13 @@ def run_training(display_mode, log_game_results=False, seed=None):
                 chart_y = max(0, (desktop_height - 500) // 2)
                 chart_window.wm_geometry(f'+{chart_x}+{chart_y}')
 
-        plt.show(block=False)
         frame_clock = pygame.time.Clock()
     else:
         columns = 0
+
+    if plot_enabled:
+        plt.show(block=False)
+    next_plot_event_pump = time.monotonic() + 1
 
     for generation_index in range(evolution.number_of_generations):
         print(f"\n---------- Current generation: {generation_index + 1} -----------\n")
@@ -893,8 +911,14 @@ def run_training(display_mode, log_game_results=False, seed=None):
                         )
                         renderer.present()
 
-                if plot_enabled:
+                if has_display:
                     plt.pause(0.001)
+                elif (
+                    plot_enabled
+                    and time.monotonic() >= next_plot_event_pump
+                ):
+                    plt.pause(0.001)
+                    next_plot_event_pump = time.monotonic() + 1
 
             for window in windows:
                 window.destroy()
@@ -943,6 +967,9 @@ def run_training(display_mode, log_game_results=False, seed=None):
             )
 
         evolution.save_last_generation()
+        if plot_enabled and not has_display:
+            animate(None)
+            plt.pause(0.001)
         evolution.choose_the_best_agent()
         evolution.crossover()
         evolution.mutate()
@@ -973,10 +1000,16 @@ if __name__ == '__main__':
         default=None,
         help='seed training and held-out validation piece sequences',
     )
+    parser.add_argument(
+        '--plot',
+        action='store_true',
+        help='show the average-score plot in headless mode',
+    )
     arguments = parser.parse_args()
     run_training(
         arguments.display_mode,
         log_game_results=arguments.log_games,
         seed=arguments.seed,
+        plot_headless=arguments.plot,
     )
 

@@ -12,6 +12,7 @@ INPUT_COUNT = 230
 OUTPUT_COUNT = 5
 SHAPE_COUNT = 7
 HOLE_PENALTY = 100
+BUMPINESS_PENALTY = 100
 
 
 def count_holes(grid):
@@ -24,6 +25,24 @@ def count_holes(grid):
             elif occupied_above:
                 holes += 1
     return holes
+
+
+def count_bumpiness(grid):
+    column_heights = []
+    for column in zip(*grid):
+        height = next(
+            (
+                len(column) - row
+                for row, cell in enumerate(column)
+                if cell != (0, 0, 0)
+            ),
+            0,
+        )
+        column_heights.append(height)
+    return sum(
+        abs(left - right)
+        for left, right in zip(column_heights, column_heights[1:])
+    )
 
 
 class Layer():
@@ -55,6 +74,7 @@ class NeuralNetwork():
         self.level_score = 0
         self.score = 0
         self.number_of_holes = 0
+        self.bumpiness = 0
 
     def read_inputs(self, grid, current_piece, next_piece):
         self.inputs = []
@@ -107,12 +127,19 @@ class NeuralNetwork():
         return tuple(self.layers[-1].output)
 
         
-    def save_score(self, time, piece, level, score, number_of_holes=0):
+    def save_score(
+        self, time, piece, level, score, number_of_holes=0, bumpiness=0
+    ):
         self.time_score += time
         self.piece_score += piece
         self.level_score += level      
-        self.score += score - HOLE_PENALTY * number_of_holes
+        self.score += (
+            score
+            - HOLE_PENALTY * number_of_holes
+            - BUMPINESS_PENALTY * bumpiness
+        )
         self.number_of_holes += number_of_holes
+        self.bumpiness += bumpiness
         
 
     def get_score(self):
@@ -125,6 +152,7 @@ class NeuralNetwork():
         self.level_score = 0
         self.score = 0
         self.number_of_holes = 0
+        self.bumpiness = 0
         
             
                     

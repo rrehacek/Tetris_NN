@@ -11,9 +11,9 @@ import copy
 import numpy as np
 import random
 
-ELITE_COUNT = 2
-MUTATION_RATE = 0.2
-MUTATION_SCALE = 0.5
+ELITE_COUNT = 4
+MUTATION_RATE = 0.5
+MUTATION_SCALE = 0.8
 
 
 class EvolutionAlgorithm():

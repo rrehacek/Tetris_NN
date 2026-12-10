@@ -18,6 +18,11 @@ python .\tetris_neuro_22.py --display-mode headless --seed 42
 python .\tetris_neuro_22.py --display-mode one --seed 42
 python .\tetris_neuro_22.py --display-mode all --seed 42
 
+python .\tetris_neuro_22.py --display-mode headless --plot
+
+
 # TODO:
+
 - implement results presentation in the end
-- bumpiness
+- save the best model
+- let the model play infinitelly long

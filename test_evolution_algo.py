@@ -4,7 +4,12 @@ from unittest.mock import patch
 import numpy as np
 
 from evolution_algo import EvolutionAlgorithm
-from neural_network import Layer, NeuralNetwork, count_holes
+from neural_network import (
+    Layer,
+    NeuralNetwork,
+    count_bumpiness,
+    count_holes,
+)
 from tetris_neuro_22 import AgentGame, OUTPUT_ACTIONS, select_action
 
 
@@ -16,6 +21,15 @@ class NeuralNetworkTests(unittest.TestCase):
 
         self.assertEqual(count_holes(grid), 2)
 
+    def test_bumpiness_is_sum_of_adjacent_column_height_differences(self):
+        grid = [[(0, 0, 0) for _ in range(4)] for _ in range(4)]
+        grid[1][0] = (255, 0, 0)
+        grid[3][1] = (0, 255, 0)
+        grid[2][3] = (0, 0, 255)
+
+        self.assertEqual(count_bumpiness(grid), 5)
+        self.assertEqual(count_bumpiness([[(0, 0, 0)]]), 0)
+
     def test_holes_reduce_fitness_when_saving_score(self):
         net = NeuralNetwork()
 
@@ -23,6 +37,15 @@ class NeuralNetworkTests(unittest.TestCase):
 
         self.assertEqual(net.score, 300)
         self.assertEqual(net.number_of_holes, 2)
+
+    def test_holes_and_bumpiness_reduce_training_fitness(self):
+        net = NeuralNetwork()
+
+        net.save_score(10, 5, 2, 500, number_of_holes=2, bumpiness=3)
+
+        self.assertEqual(net.score, 0)
+        self.assertEqual(net.number_of_holes, 2)
+        self.assertEqual(net.bumpiness, 3)
 
     def test_per_game_logs_are_opt_in(self):
         with patch('builtins.print') as print_mock:

@@ -1,4 +1,5 @@
 import random
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ from tetris_neuro_22 import (
     Piece,
     T,
     Z,
+    average_scores_by_generation,
     convert_shape_format,
     create_grid,
     generate_piece_sequences,
@@ -48,6 +50,20 @@ class StubNetwork:
 
 
 class ValidSpaceTests(unittest.TestCase):
+    def test_average_scores_by_generation_skips_empty_generations(self):
+        first_generation = [
+            SimpleNamespace(score=10),
+            SimpleNamespace(score=20),
+        ]
+        second_generation = [SimpleNamespace(score=-2)]
+
+        self.assertEqual(
+            average_scores_by_generation(
+                [first_generation, [], second_generation]
+            ),
+            [15, -2],
+        )
+
     def test_spawn_above_board_is_allowed_when_piece_stays_within_columns(self):
         self.assertTrue(valid_space(Piece(5, 0, Z), create_grid()))
 
@@ -137,6 +153,28 @@ class PieceLockingTests(unittest.TestCase):
         game.finish_game()
 
         self.assertEqual(game.game_results[0][4], 9)
+        self.assertEqual(game.game_results[0][5], 10)
+
+    def test_finished_game_passes_bumpiness_to_training_score(self):
+        class RecordingNetwork:
+            def __init__(self):
+                self.saved_scores = []
+
+            def save_score(self, *scores):
+                self.saved_scores.append(scores)
+
+        net = RecordingNetwork()
+        game = AgentGame(
+            net, 1, None, piece_sequences=((0,),)
+        )
+        game.locked_positions = {(0, 10): (255, 0, 0)}
+
+        game.finish_game()
+        game.step(700, 0.1)
+
+        self.assertEqual(len(net.saved_scores), 1)
+        self.assertEqual(net.saved_scores[0][4], 9)
+        self.assertEqual(net.saved_scores[0][5], 10)
 
     def test_seed_reproduces_piece_sequences(self):
         first = generate_piece_sequences(2, 10, random.Random(123))
